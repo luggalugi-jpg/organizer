@@ -1,7 +1,7 @@
 {
-  "build": 2,
-  "version": "2 (2026-12-10)",
-  "md5": "d00d7393fc6fca4b1ec3bb638439c647",
-  "size": 1412128,
-  "notes": "Ton-Diagnose: Tippen auf die Uhr zeigt den Audio-Status; Audio-Chip an 0x18 oder 0x19"
+  "build": 3,
+  "version": "3 (2026-12-10)",
+  "md5": "5f0a554477d1627440bbb5af69da0194",
+  "size": 1412752,
+  "notes": "Fix Neustart-Schleife: Erinnerung wiederholt sich nach Neustart nicht mehr, Ton-Schutz bei Spannungseinbruch, leiserer Standard"
 }

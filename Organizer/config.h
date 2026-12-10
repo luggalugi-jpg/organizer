@@ -53,7 +53,7 @@
 
 // ---- Ton und Erinnerungen ---------------------------------------------
 // Lautsprecher (4–8 Ohm, 1–2 W) an den Anschluss "SPEAK" (1,25 mm, 2-polig)
-#define SOUND_VOLUME        70     // 0–100
+#define SOUND_VOLUME        50     // 0–100
 #define REMIND_MINUTES      15     // so viele Minuten vor einem Termin erinnern (0 = aus)
 #define REMIND_AT_START     true   // zusätzlich ein kurzer Ton, wenn der Termin beginnt
 #define SOUND_TASK_DONE     true   // kurzes "Pling" beim Abhaken einer Aufgabe

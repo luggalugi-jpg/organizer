@@ -20,6 +20,13 @@ static char    i2c_found[64]  = "";        // gefundene I2C-Adressen
 
 enum SoundId { SOUND_REMIND = 1, SOUND_TEST = 2, SOUND_DONE = 3, SOUND_NOW = 4 };
 
+// Merker im RTC-Speicher: Gab es während eines Tons einen Neustart?
+// (z. B. Spannungseinbruch durch den Verstärker an einem schwachen USB-Anschluss)
+RTC_NOINIT_ATTR static uint32_t aud_guard;      // 0xA0D10001 = Ton lief gerade
+RTC_NOINIT_ATTR static uint32_t aud_resets;     // Anzahl solcher Neustarts
+static int  aud_volume = SOUND_VOLUME;
+static bool aud_resetDuringSound = false;
+
 static I2SClass      aud_i2s;
 static QueueHandle_t aud_queue = nullptr;
 static bool          aud_ok    = false;
@@ -87,7 +94,7 @@ static bool es8311Init() {
   esWrite(0x1C, 0x6A);
   esWrite(0x37, 0x08);
   esRead(0x31, v); v &= ~0x60; esWrite(0x31, v);            // Stummschaltung aus
-  audioSetVolume(SOUND_VOLUME);
+  audioSetVolume(aud_volume);
   return true;
 }
 
@@ -112,7 +119,7 @@ static void renderNotes(const Note* notes, int n, float duration) {
       float t = (i0 + k) / (float)AUD_RATE;
       float s = 0;
       for (int j = 0; j < n; j++) s += notes[j].amp * bellSample(notes[j].freq, t - notes[j].start, notes[j].decay);
-      s *= 0.42f;
+      s *= 0.30f;
       if (s > 1) s = 1; if (s < -1) s = -1;
       int16_t v = (int16_t)(s * 30000);
       buf[2 * k] = v; buf[2 * k + 1] = v;
@@ -128,6 +135,7 @@ static void writeSilence(int ms) {
 }
 
 static void playSoundNow(int id) {
+  aud_guard = 0xA0D10001;
   digitalWrite(AUD_PIN_EN, LOW);       // Verstärker an
   writeSilence(40);
   if (id == SOUND_REMIND || id == SOUND_TEST) {
@@ -146,6 +154,7 @@ static void playSoundNow(int id) {
   }
   writeSilence(80);
   digitalWrite(AUD_PIN_EN, HIGH);      // Verstärker aus (kein Rauschen)
+  aud_guard = 0;
 }
 
 static void audioTask(void*) {
@@ -158,6 +167,20 @@ static void audioTask(void*) {
 static bool audioInit() {
   pinMode(AUD_PIN_EN, OUTPUT);
   digitalWrite(AUD_PIN_EN, HIGH);
+  esp_reset_reason_t rr = esp_reset_reason();
+  if (rr == ESP_RST_POWERON) { aud_guard = 0; aud_resets = 0; }
+  if (aud_guard == 0xA0D10001) {        // Neustart mitten im Ton
+    aud_resetDuringSound = true;
+    aud_resets++;
+    aud_guard = 0;
+    Serial.printf("Neustart während eines Tons (Grund %d, %u mal)\n", (int)rr, (unsigned)aud_resets);
+  }
+  if (aud_resets >= 2) {                // zweimal passiert -> Ton bis zum Ausstecken aus
+    strncpy(aud_status, "Ton aus: Neustart beim Abspielen (Netzteil zu schwach?)", sizeof(aud_status));
+    Serial.println(aud_status);
+    return false;
+  }
+  if (aud_resets == 1) aud_volume = SOUND_VOLUME / 2;   // einmal passiert -> halbe Lautstärke
   aud_i2s.setPins(AUD_PIN_BCLK, AUD_PIN_WS, AUD_PIN_DOUT, -1, AUD_PIN_MCLK);
   i2cScan();
   if (!aud_i2s.begin(I2S_MODE_STD, AUD_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
@@ -171,9 +194,9 @@ static bool audioInit() {
     snprintf(aud_status, sizeof(aud_status), "Kein Ton: Audio-Chip fehlt. I2C: %s", i2c_found[0] ? i2c_found : "leer");
     return false;
   }
-  snprintf(aud_status, sizeof(aud_status), "Testton (Chip 0x%02X, Lautst. %d)", ES8311_ADDR, SOUND_VOLUME);
+  snprintf(aud_status, sizeof(aud_status), "Testton (Chip 0x%02X, Lautst. %d)", ES8311_ADDR, aud_volume);
   aud_queue = xQueueCreate(4, sizeof(int));
-  xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 3, nullptr, 0);
+  xTaskCreatePinnedToCore(audioTask, "audio", 8192, nullptr, 3, nullptr, 0);
   aud_ok = true;
   Serial.println("Audio bereit");
   return true;

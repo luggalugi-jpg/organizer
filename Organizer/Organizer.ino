@@ -321,13 +321,21 @@ static void showToast(const String& msg, uint32_t ms = 6000) {
 //  Erinnerungen
 // ---------------------------------------------------------------------
 
-static uint32_t remKeys[48];
-static int      remKeyPos = 0;
+// Im RTC-Speicher: überlebt Neustarts, damit eine Erinnerung nicht wiederholt wird
+RTC_NOINIT_ATTR static uint32_t remKeys[48];
+RTC_NOINIT_ATTR static int      remKeyPos;
+RTC_NOINIT_ATTR static uint32_t remMagic;
 
 static uint32_t eventKey(const CalEvent& e, uint32_t salt) {
   uint32_t h = 2166136261u ^ salt;
   for (const char* p = e.title; *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; }
   return h ^ (uint32_t)e.start;
+}
+static void remInit() {
+  if (remMagic != 0x5EED1234 || esp_reset_reason() == ESP_RST_POWERON) {
+    memset(remKeys, 0, sizeof(remKeys)); remKeyPos = 0; remMagic = 0x5EED1234;
+  }
+  if (remKeyPos < 0 || remKeyPos >= 48) remKeyPos = 0;
 }
 static bool alreadyReminded(uint32_t k) {
   for (uint32_t x : remKeys) if (x == k) return true;
@@ -506,6 +514,7 @@ void setup() {
     delay(20);
   }
 
+  remInit();
   sensorInit();
   d.soundOk = audioInit();
   settingsLoad();
@@ -549,6 +558,7 @@ void setup() {
 
   bootMs = millis();
   showToast(otaBootCheck(), 8000);
+  if (aud_resetDuringSound) showToast(String(aud_status[0] && !d.soundOk ? aud_status : "Neustart beim Ton: Lautstärke halbiert"), 10000);
   applyBrightness();
   render();
   syncNow();
@@ -580,7 +590,7 @@ void loop() {
   }
 
   // Neue Version bestätigen, sobald sie sich bewährt hat (Rollback-Schutz)
-  if (!ota_marked && (d.haveData || (d.wifiOk && millis() - bootMs > 180000) || millis() - bootMs > 600000)) {
+  if (!ota_marked && ((d.haveData && millis() - bootMs > 120000) || (d.wifiOk && millis() - bootMs > 240000) || millis() - bootMs > 600000)) {
     otaMarkValid();
   }
 
