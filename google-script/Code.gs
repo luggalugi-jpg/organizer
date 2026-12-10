@@ -21,7 +21,8 @@ const DAYS_AHEAD = 7;
 const CALENDAR_IDS = [];
 
 // ---- Spotify (optional, siehe ANLEITUNG.md, Schritt 6) ----
-// Aus dem Spotify Developer Dashboard (Settings deiner App):
+// Aus dem Spotify Developer Dashboard (Settings deiner App).
+// Das Client Secret ist nicht nötig (Anmeldung per PKCE) und bleibt leer.
 const SPOTIFY_CLIENT_ID     = '';
 const SPOTIFY_CLIENT_SECRET = '';
 // Deine Web-App-URL (endet auf /exec). Muss genauso als
@@ -142,27 +143,41 @@ function markDone_(listId, taskId) {
 }
 
 // ===================== Spotify =====================
+// Anmeldung per PKCE: ein Client Secret wird nicht gebraucht.
+// (Ist SPOTIFY_CLIENT_SECRET trotzdem eingetragen, wird es mitbenutzt.)
 
 const SPOTIFY_SCOPES = 'user-read-playback-state user-modify-playback-state user-read-currently-playing';
 
-function spotifyBasic_() {
-  return 'Basic ' + Utilities.base64Encode(SPOTIFY_CLIENT_ID + ':' + SPOTIFY_CLIENT_SECRET);
+function spotifyToken_(payload) {
+  const opt = { method: 'post', payload: payload, muteHttpExceptions: true };
+  if (SPOTIFY_CLIENT_SECRET) {
+    opt.headers = { Authorization: 'Basic ' + Utilities.base64Encode(SPOTIFY_CLIENT_ID + ':' + SPOTIFY_CLIENT_SECRET) };
+  } else {
+    payload.client_id = SPOTIFY_CLIENT_ID;
+  }
+  const res = UrlFetchApp.fetch('https://accounts.spotify.com/api/token', opt);
+  return { text: res.getContentText(), data: JSON.parse(res.getContentText() || '{}') };
 }
 
 /**
- * Schritt 6: Diese Funktion im Editor auswählen und "Ausführen".
+ * Diese Funktion im Editor auswählen und "Ausführen".
  * Den Link aus dem Ausführungsprotokoll im Browser öffnen und bei Spotify zustimmen.
  */
 function spotifyLogin() {
   if (!SPOTIFY_CLIENT_ID || !SPOTIFY_REDIRECT) {
-    Logger.log('Bitte zuerst SPOTIFY_CLIENT_ID, SPOTIFY_CLIENT_SECRET und SPOTIFY_REDIRECT oben eintragen.');
+    Logger.log('Bitte zuerst SPOTIFY_CLIENT_ID und SPOTIFY_REDIRECT oben eintragen.');
     return;
   }
+  const verifier = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('SPOTIFY_VERIFIER', verifier);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, verifier, Utilities.Charset.US_ASCII);
+  const challenge = Utilities.base64EncodeWebSafe(digest).replace(/=+$/, '');
   const url = 'https://accounts.spotify.com/authorize' +
     '?client_id=' + encodeURIComponent(SPOTIFY_CLIENT_ID) +
     '&response_type=code' +
     '&redirect_uri=' + encodeURIComponent(SPOTIFY_REDIRECT) +
     '&scope=' + encodeURIComponent(SPOTIFY_SCOPES) +
+    '&code_challenge_method=S256&code_challenge=' + challenge +
     '&state=' + encodeURIComponent(TOKEN);
   Logger.log('Diesen Link im Browser öffnen:\n' + url);
 }
@@ -174,18 +189,17 @@ function spotifyCallback_(p) {
   if (p.error) {
     return HtmlService.createHtmlOutput('<h2>Spotify-Login abgebrochen: ' + p.error + '</h2>');
   }
-  const res = UrlFetchApp.fetch('https://accounts.spotify.com/api/token', {
-    method: 'post',
-    headers: { Authorization: spotifyBasic_() },
-    payload: { grant_type: 'authorization_code', code: p.code, redirect_uri: SPOTIFY_REDIRECT },
-    muteHttpExceptions: true
-  });
-  const data = JSON.parse(res.getContentText() || '{}');
-  if (!data.refresh_token) {
-    return HtmlService.createHtmlOutput('<h2>Fehler beim Verbinden</h2><pre>' + res.getContentText() + '</pre>');
+  const props = PropertiesService.getScriptProperties();
+  const payload = { grant_type: 'authorization_code', code: p.code, redirect_uri: SPOTIFY_REDIRECT };
+  const verifier = props.getProperty('SPOTIFY_VERIFIER');
+  if (verifier) payload.code_verifier = verifier;
+  const r = spotifyToken_(payload);
+  if (!r.data.refresh_token) {
+    return HtmlService.createHtmlOutput('<h2>Fehler beim Verbinden</h2><pre>' + r.text + '</pre>');
   }
-  PropertiesService.getScriptProperties().setProperty('SPOTIFY_REFRESH', data.refresh_token);
-  CacheService.getScriptCache().put('sp_at', data.access_token, Math.max(60, (data.expires_in || 3600) - 120));
+  props.setProperty('SPOTIFY_REFRESH', r.data.refresh_token);
+  props.deleteProperty('SPOTIFY_VERIFIER');
+  CacheService.getScriptCache().put('sp_at', r.data.access_token, Math.max(60, (r.data.expires_in || 3600) - 120));
   return HtmlService.createHtmlOutput(
     '<div style="font-family:sans-serif;padding:24px"><h2>Spotify ist verbunden ✓</h2>' +
     '<p>Du kannst dieses Fenster schließen. Der Organizer zeigt die Musik jetzt auf der Seite „Musik“.</p></div>');
@@ -193,28 +207,21 @@ function spotifyCallback_(p) {
 
 // Liefert dem ESP32 ein gültiges Zugriffs-Token (läuft nach ca. 1 Stunde ab)
 function spotifyAccess_() {
-  if (!SPOTIFY_CLIENT_ID || !SPOTIFY_CLIENT_SECRET) return { ok: false, error: 'not_configured' };
-  const refresh = PropertiesService.getScriptProperties().getProperty('SPOTIFY_REFRESH');
+  if (!SPOTIFY_CLIENT_ID) return { ok: false, error: 'not_configured' };
+  const props = PropertiesService.getScriptProperties();
+  const refresh = props.getProperty('SPOTIFY_REFRESH');
   if (!refresh) return { ok: false, error: 'not_connected' };
 
   const cache = CacheService.getScriptCache();
   const cached = cache.get('sp_at');
   if (cached) return { ok: true, access_token: cached, expires_in: 600 };
 
-  const res = UrlFetchApp.fetch('https://accounts.spotify.com/api/token', {
-    method: 'post',
-    headers: { Authorization: spotifyBasic_() },
-    payload: { grant_type: 'refresh_token', refresh_token: refresh },
-    muteHttpExceptions: true
-  });
-  const data = JSON.parse(res.getContentText() || '{}');
-  if (!data.access_token) return { ok: false, error: 'refresh_failed' };
-  if (data.refresh_token) {
-    PropertiesService.getScriptProperties().setProperty('SPOTIFY_REFRESH', data.refresh_token);
-  }
-  const ttl = Math.max(60, (data.expires_in || 3600) - 120);
-  cache.put('sp_at', data.access_token, ttl);
-  return { ok: true, access_token: data.access_token, expires_in: ttl };
+  const r = spotifyToken_({ grant_type: 'refresh_token', refresh_token: refresh });
+  if (!r.data.access_token) return { ok: false, error: 'refresh_failed' };
+  if (r.data.refresh_token) props.setProperty('SPOTIFY_REFRESH', r.data.refresh_token);
+  const ttl = Math.max(60, (r.data.expires_in || 3600) - 120);
+  cache.put('sp_at', r.data.access_token, ttl);
+  return { ok: true, access_token: r.data.access_token, expires_in: ttl };
 }
 
 function json_(obj) {

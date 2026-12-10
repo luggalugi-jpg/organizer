@@ -112,11 +112,11 @@ Auf der Seite **Musik** siehst du, was gerade läuft (mit Cover), und kannst Zur
    - App name: `Organizer`, Description: `Mein Schreibtisch-Display`
    - **Redirect URI:** deine Web-App-URL aus Schritt 2 (die mit `/exec` am Ende) → **Add**
    - Bei „Which API/SDKs are you planning to use?“ **Web API** ankreuzen → Bedingungen akzeptieren → **Save**
-2. In der App auf **Settings**: **Client ID** kopieren und bei **View client secret** das **Client Secret** kopieren.
+2. In der App auf **Settings**: die **Client ID** kopieren. Das Client Secret wird nicht gebraucht.
 3. In `Code.gs` oben eintragen:
    ```js
    const SPOTIFY_CLIENT_ID     = 'deine Client ID';
-   const SPOTIFY_CLIENT_SECRET = 'dein Client Secret';
+   const SPOTIFY_CLIENT_SECRET = '';   // leer lassen
    const SPOTIFY_REDIRECT      = 'https://script.google.com/macros/s/.../exec';
    ```
    Speichern, dann **neu bereitstellen**: Bereitstellen → Bereitstellungen verwalten → Stift → Version: **Neue Version** → Bereitstellen.
