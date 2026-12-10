@@ -14,7 +14,9 @@
 #define AUD_PIN_WS   7
 #define AUD_PIN_EN   1
 #define AUD_RATE     16000
-#define ES8311_ADDR  0x18
+static uint8_t ES8311_ADDR = 0x18;          // 0x18 oder 0x19 (je nach Board)
+static char    aud_status[96] = "";        // Diagnose für die Anzeige
+static char    i2c_found[64]  = "";        // gefundene I2C-Adressen
 
 enum SoundId { SOUND_REMIND = 1, SOUND_TEST = 2, SOUND_DONE = 3, SOUND_NOW = 4 };
 
@@ -38,9 +40,28 @@ static void audioSetVolume(int vol) {
 
 // Initialisierung nach dem Treiber von Espressif (esp-bsp/es8311),
 // MCLK 4,096 MHz (256 x 16 kHz), 16 Bit, I2S, Codec als Slave.
+// I2C-Bus durchsuchen (nur zur Diagnose)
+static void i2cScan() {
+  i2c_found[0] = 0;
+  for (uint8_t a = 0x08; a < 0x78; a++) {
+    uint8_t r = 0, v;
+    if (!lgfx::i2c::transactionWriteRead(ORG_I2C_PORT, a, &r, 1, &v, 1, 100000).has_error()) {
+      char t[8]; snprintf(t, sizeof(t), "%s0x%02X", i2c_found[0] ? " " : "", a);
+      strncat(i2c_found, t, sizeof(i2c_found) - strlen(i2c_found) - 1);
+    }
+  }
+  Serial.printf("I2C-Geräte: %s\n", i2c_found[0] ? i2c_found : "keine");
+}
+
 static bool es8311Init() {
   uint8_t v;
-  if (!esRead(0xFD, v)) return false;          // Chip-ID lesen = Chip vorhanden?
+  bool found = false;
+  for (uint8_t a : {0x18, 0x19}) {             // Chip-ID lesen = Chip vorhanden?
+    ES8311_ADDR = a;
+    if (esRead(0xFD, v)) { found = true; break; }
+  }
+  if (!found) return false;
+  Serial.printf("ES8311 an 0x%02X, ID 0x%02X\n", ES8311_ADDR, v);
   esWrite(0x00, 0x1F); delay(20);
   esWrite(0x00, 0x00);
   esWrite(0x00, 0x80);                         // einschalten
@@ -138,15 +159,19 @@ static bool audioInit() {
   pinMode(AUD_PIN_EN, OUTPUT);
   digitalWrite(AUD_PIN_EN, HIGH);
   aud_i2s.setPins(AUD_PIN_BCLK, AUD_PIN_WS, AUD_PIN_DOUT, -1, AUD_PIN_MCLK);
+  i2cScan();
   if (!aud_i2s.begin(I2S_MODE_STD, AUD_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO)) {
     Serial.println("I2S-Start fehlgeschlagen");
+    strncpy(aud_status, "Kein Ton: I2S startet nicht", sizeof(aud_status));
     return false;
   }
   delay(10);
   if (!es8311Init()) {
     Serial.println("ES8311 nicht gefunden (Ton aus)");
+    snprintf(aud_status, sizeof(aud_status), "Kein Ton: Audio-Chip fehlt. I2C: %s", i2c_found[0] ? i2c_found : "leer");
     return false;
   }
+  snprintf(aud_status, sizeof(aud_status), "Testton (Chip 0x%02X, Lautst. %d)", ES8311_ADDR, SOUND_VOLUME);
   aud_queue = xQueueCreate(4, sizeof(int));
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 3, nullptr, 0);
   aud_ok = true;

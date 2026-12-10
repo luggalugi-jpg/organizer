@@ -424,7 +424,9 @@ static void onTap(int x, int y) {
     case TAP_DISMISS:
       d.rem.show = false; applyBrightness(); dirty = true; break;
     case TAP_TEST_SOUND:
-      playSound(SOUND_TEST); break;
+      playSound(SOUND_TEST);
+      showToast(aud_status);
+      break;
     case TAP_MUSIC:
       render();                                  // sofort reagieren
       spControl(d.music, r.index);

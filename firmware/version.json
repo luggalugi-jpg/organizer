@@ -1,7 +1,7 @@
 {
-  "build": 1,
-  "version": "1 (2026-12-09)",
-  "md5": "898120d197ca16187d1cddf94a12b195",
-  "size": 1411424,
-  "notes": "Erste Version mit Updates aus dem Internet"
+  "build": 2,
+  "version": "2 (2026-12-10)",
+  "md5": "d00d7393fc6fca4b1ec3bb638439c647",
+  "size": 1412128,
+  "notes": "Ton-Diagnose: Tippen auf die Uhr zeigt den Audio-Status; Audio-Chip an 0x18 oder 0x19"
 }
